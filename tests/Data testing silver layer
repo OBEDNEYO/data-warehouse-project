@@ -1,0 +1,193 @@
+/*
+===============================================================================
+Data Quality & Profiling Checks: Bronze Layer
+===============================================================================
+Purpose:
+    Audits raw CRM and ERP tables in the Bronze layer to identify data 
+    anomalies (duplicates, nulls, whitespace, invalid dates, math mismatches, 
+    and unstandardized codes) prior to building Silver layer transformations.
+
+Expected Outcome:
+    - Quality Checks (Duplicates, Whitespace, Invalid Dates, Math Errors): 
+      Identify dirty source records that must be resolved in Silver.load_silver.
+    - Domain/Cardinality Checks (DISTINCT values): List unique categorical 
+      values to guide CASE standardization rules.
+===============================================================================
+*/
+
+-- ============================================================================
+-- 1. CRM Customer Information (Bronze.crm_cust_info)
+-- ============================================================================
+
+-- Primary Key Integrity: Identify duplicate or NULL customer IDs
+SELECT
+    cst_id,
+    COUNT(*) AS record_count
+FROM Bronze.crm_cust_info
+GROUP BY cst_id
+HAVING COUNT(*) > 1 OR cst_id IS NULL;
+
+-- Whitespace Audit: Detect leading/trailing spaces in customer names
+SELECT 
+    cst_firstname,
+    cst_lastname
+FROM Bronze.crm_cust_info
+WHERE TRIM(cst_firstname) != cst_firstname
+   OR TRIM(cst_lastname)  != cst_lastname;
+
+-- Domain Consistency: Inspect distinct gender and marital status codes
+SELECT DISTINCT
+    cst_gndr,
+    cst_marital_status
+FROM Bronze.crm_cust_info;
+
+
+-- ============================================================================
+-- 2. CRM Product Information (Bronze.crm_prd_info)
+-- ============================================================================
+
+-- Primary Key Integrity: Identify duplicate or NULL product IDs
+SELECT
+    prd_id,
+    COUNT(*) AS record_count
+FROM Bronze.crm_prd_info
+GROUP BY prd_id
+HAVING COUNT(*) > 1 OR prd_id IS NULL;
+
+-- Whitespace Audit: Detect leading/trailing spaces in product names
+SELECT
+    prd_name
+FROM Bronze.crm_prd_info
+WHERE TRIM(prd_name) != prd_name;
+
+-- Value Validation: Check for NULL or negative product costs
+SELECT
+    prd_id,
+    prd_name,
+    prd_cost
+FROM Bronze.crm_prd_info
+WHERE prd_cost IS NULL OR prd_cost < 0;
+
+-- Domain Consistency: Inspect distinct product line codes
+SELECT DISTINCT
+    prd_line
+FROM Bronze.crm_prd_info;
+
+-- Date Order Validation: Flag inverted date ranges (start date after end date)
+SELECT
+    prd_id,
+    prd_key,
+    prd_start_date,
+    prd_end_date
+FROM Bronze.crm_prd_info
+WHERE prd_start_date > prd_end_date;
+
+
+-- ============================================================================
+-- 3. CRM Sales Details (Bronze.crm_sales_details)
+-- ============================================================================
+
+-- Date Format Audit: Flag raw integer dates that are zero, negative, or not 8 digits (YYYYMMDD)
+SELECT
+    sls_ord_num,
+    sls_order_dt,
+    sls_ship_dt,
+    sls_due_dt
+FROM Bronze.crm_sales_details
+WHERE sls_order_dt <= 0 OR LEN(sls_order_dt) != 8
+   OR sls_ship_dt  <= 0 OR LEN(sls_ship_dt)  != 8
+   OR sls_due_dt   <= 0 OR LEN(sls_due_dt)   != 8;
+
+-- Date Chronology Audit: Flag orders where order date occurs after ship or due date
+SELECT
+    sls_ord_num,
+    sls_order_dt,
+    sls_ship_dt,
+    sls_due_dt
+FROM Bronze.crm_sales_details
+WHERE sls_order_dt > sls_ship_dt
+   OR sls_order_dt > sls_due_dt;
+
+-- Business Rule Audit: Verify Sales = Quantity * Price and flag NULL/zero/negative values
+SELECT DISTINCT
+    sls_sales,
+    sls_quantity,
+    sls_price
+FROM Bronze.crm_sales_details
+WHERE sls_sales != sls_quantity * sls_price
+   OR sls_sales    IS NULL OR sls_sales    <= 0
+   OR sls_quantity IS NULL OR sls_quantity <= 0
+   OR sls_price    IS NULL OR sls_price    <= 0
+ORDER BY sls_sales, sls_quantity, sls_price;
+
+
+-- ============================================================================
+-- 4. ERP Customer Demographics (Bronze.erp_CUST_AZ12)
+-- ============================================================================
+
+-- Referential Integrity: Find ERP customer IDs missing from Silver CRM customers
+-- (Reveals legacy prefixes like 'NAS' that must be stripped before joining)
+SELECT 
+    CID,
+    BDATE,
+    GEN
+FROM Bronze.erp_CUST_AZ12
+WHERE CID NOT IN (
+    SELECT DISTINCT cst_key 
+    FROM Silver.crm_cust_info
+    WHERE cst_key IS NOT NULL
+);
+
+-- Date Range Validation: Flag implausible birthdates (older than 1924 or future dates)
+SELECT DISTINCT
+    BDATE
+FROM Bronze.erp_CUST_AZ12
+WHERE BDATE < '1924-01-01' 
+   OR BDATE > GETDATE();
+
+-- Domain Consistency: Inspect distinct raw gender representations
+SELECT DISTINCT 
+    GEN 
+FROM Bronze.erp_CUST_AZ12;
+
+
+-- ============================================================================
+-- 5. ERP Customer Locations (Bronze.erp_LOC_A101)
+-- ============================================================================
+
+-- Key Format Audit: Check for unwanted hyphens or spaces in CID
+SELECT 
+    CID
+FROM Bronze.erp_LOC_A101
+WHERE CID LIKE '%-%' 
+   OR TRIM(CID) != CID;
+
+-- Domain Consistency: Inspect distinct country names and ISO codes
+SELECT DISTINCT 
+    CNTRY
+FROM Bronze.erp_LOC_A101
+ORDER BY CNTRY;
+
+
+-- ============================================================================
+-- 6. ERP Product Categories (Bronze.erp_PX_CAT_G1V2)
+-- ============================================================================
+
+-- Whitespace Audit: Detect leading/trailing spaces across category attributes
+SELECT 
+    ID,
+    CAT,
+    SUBCAT,
+    MAINTENANCE
+FROM Bronze.erp_PX_CAT_G1V2
+WHERE TRIM(CAT)         != CAT
+   OR TRIM(SUBCAT)      != SUBCAT
+   OR TRIM(MAINTENANCE) != MAINTENANCE;
+
+-- Domain Consistency: Inspect distinct maintenance and category values
+SELECT DISTINCT
+    CAT,
+    SUBCAT,
+    MAINTENANCE
+FROM Bronze.erp_PX_CAT_G1V2
+ORDER BY CAT, SUBCAT;
