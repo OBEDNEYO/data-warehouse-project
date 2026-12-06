@@ -1,0 +1,97 @@
+/*
+===============================================================================
+DDL Script: Create Gold Layer Views (Star Schema)
+===============================================================================
+Purpose:
+    Creates analytics-ready Dimension and Fact views in the 'Gold' layer, 
+    integrating cleansed CRM and ERP data from the Silver layer into a 
+    Star Schema for BI reporting.
+
+Design Notes:
+    - Idempotency: Drops existing views before recreation so schema or logic 
+      updates can be deployed cleanly.
+    - Surrogate Keys: Dimensions generate deterministic sequential keys via 
+      ROW_NUMBER(), which are integrated into Gold.Fact_Sales for fast 
+      star-schema joins.
+===============================================================================
+*/
+
+-- ============================================================================
+-- 1. Dimension: Customers (Gold.Dim_Customers)
+-- ============================================================================
+IF OBJECT_ID('Gold.Dim_Customers', 'V') IS NOT NULL
+    DROP VIEW Gold.Dim_Customers;
+GO
+
+CREATE VIEW Gold.Dim_Customers AS
+SELECT
+    ROW_NUMBER() OVER (ORDER BY ci.cst_id) AS Customer_Key,
+    ci.cst_id                              AS Customer_ID,
+    ci.cst_key                             AS Customer_Number,
+    ci.cst_firstname                       AS First_Name,
+    ci.cst_lastname                        AS Last_Name,
+    la.CNTRY                               AS Country,
+    ci.cst_marital_status                  AS Marital_Status,
+    CASE 
+        WHEN ci.cst_gndr != 'Other' THEN ci.cst_gndr
+        ELSE COALESCE(NULLIF(ca.GEN, 'Others'), 'Other')
+    END                                    AS Gender,
+    ca.BDATE                               AS Birth_Date,
+    ci.cst_create_date                     AS Customer_Create_Date
+FROM Silver.crm_cust_info AS ci
+LEFT JOIN Silver.erp_CUST_AZ12 AS ca
+    ON ci.cst_key = ca.CID
+LEFT JOIN Silver.erp_LOC_A101 AS la
+    ON ci.cst_key = la.CID;
+GO
+
+-- ============================================================================
+-- 2. Dimension: Products (Gold.Dim_Products)
+-- ============================================================================
+IF OBJECT_ID('Gold.Dim_Products', 'V') IS NOT NULL
+    DROP VIEW Gold.Dim_Products;
+GO
+
+CREATE VIEW Gold.Dim_Products AS
+SELECT
+    ROW_NUMBER() OVER (ORDER BY pn.prd_start_date, pn.prd_id) AS Product_Key,
+    pn.prd_id                                                 AS Product_ID,
+    pn.prd_key                                                AS Product_Number,
+    pn.prd_name                                               AS Product_Name,
+    pn.cat_id                                                 AS Category_ID,
+    pc.CAT                                                    AS Category_Name,
+    pc.SUBCAT                                                 AS Subcategory_Name,
+    pc.MAINTENANCE                                            AS Maintenance_Flag,
+    pn.prd_cost                                               AS Cost,
+    pn.prd_line                                               AS Product_Line,
+    pn.prd_start_date                                         AS Start_Date
+FROM Silver.crm_prd_info AS pn
+LEFT JOIN Silver.erp_PX_CAT_G1V2 AS pc
+    ON pn.cat_id = pc.ID
+WHERE pn.prd_end_date IS NULL; -- Retain only active product records
+GO
+
+-- ============================================================================
+-- 3. Fact: Sales (Gold.Fact_Sales)
+-- ============================================================================
+IF OBJECT_ID('Gold.Fact_Sales', 'V') IS NOT NULL
+    DROP VIEW Gold.Fact_Sales;
+GO
+
+CREATE VIEW Gold.Fact_Sales AS
+SELECT
+    sd.sls_ord_num  AS Order_Number,
+    pr.Product_Key  AS Product_Key,
+    cu.Customer_Key AS Customer_Key,
+    sd.sls_order_dt AS Order_Date,
+    sd.sls_ship_dt  AS Shipping_Date,
+    sd.sls_due_dt   AS Due_Date,
+    sd.sls_sales    AS Sales,
+    sd.sls_quantity AS Quantity,
+    sd.sls_price    AS Price
+FROM Silver.crm_sales_details AS sd
+LEFT JOIN Gold.Dim_Products AS pr
+    ON sd.sls_prd_key = pr.Product_Number
+LEFT JOIN Gold.Dim_Customers AS cu
+    ON sd.sls_cust_id = cu.Customer_ID;
+GO
