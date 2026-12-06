@@ -32,5 +32,46 @@ Develop SQL-based analytics to deliver detailed insights into:
 - **Customer Behavior**
 - **Product Performance**
 - **Sales Trends**
+- ---
+
+## 🏗️ Data Architecture & Models
+
+The warehouse implements a three-layer **Medallion Architecture** (`Bronze`, `Silver`, and `Gold`) to separate raw ingestion, data cleansing, and Star Schema analytical modeling[cite: 1]:
+
+* 📄 [Data Warehouse Architecture (PDF)](Docs/DATAWAREHOUSE%20Architecture.pdf) — Full Medallion Architecture blueprint, batch full-load patterns, and layer responsibilities[cite: 1].
+* 📄 [Data Flow Model (PDF)](Docs/Data%20Flow%20Model.pdf) — End-to-end lineage mapping the 6 raw CRM/ERP tables through Silver transformations into Gold views[cite: 2].
+* 📄 [Data Integration Model (PDF)](Docs/Integration%20model.pdf) — Cross-source entity relationships and key mappings across CRM and ERP systems[cite: 3].
+
+### Gold Layer Star Schema
+* **`Gold.Dim_Customers`**: Master customer dimension merging CRM customer records (`crm_cust_info`) with ERP demographics (`erp_CUST_AZ12`) and locations (`erp_LOC_A101`), applying a CRM-first survivorship rule for gender.
+* **`Gold.Dim_Products`**: Active product catalog (`prd_end_date IS NULL`) enriching `crm_prd_info` with ERP category, subcategory, and maintenance classifications (`erp_PX_CAT_G1V2`).
+* **`Gold.Fact_Sales`**: Transactional sales fact view linking `crm_sales_details` to `Gold.Dim_Customers` and `Gold.Dim_Products` via deterministic surrogate keys (`Customer_Key`, `Product_Key`).
+
+---
+
+## 📂 Repository Structure
+
+```text
+├── datasets/                          # Raw CRM & ERP CSV source files
+│   ├── cust_info.csv
+│   ├── prd_info.csv
+│   ├── sales_details.csv
+│   ├── CUST_AZ12.csv
+│   ├── LOC_A101.csv
+│   └── PX_CAT_G1V2.csv
+├── Docs/                              # Architecture, data flow, and integration diagrams
+│   ├── DATAWAREHOUSE Architecture.pdf
+│   ├── Data Flow Model.pdf
+│   └── Integration model.pdf
+├── scripts/                           # Modular T-SQL DDL and ETL stored procedures
+│   ├── init_database.sql
+│   ├── ddl_bronze.sql
+│   ├── proc_load_bronze.sql
+│   ├── ddl_silver.sql
+│   ├── proc_load_silver.sql
+│   └── ddl_gold.sql
+├── tests/                             # Data profiling & quality audit scripts
+│   └── quality_checks_bronze.sql
+└── README.md
 
 These insights empower stakeholders with key business metrics, enabling strategic decision-making.
